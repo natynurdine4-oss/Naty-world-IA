@@ -1,0 +1,128 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+import requests
+import random
+
+app = FastAPI()
+
+# Permitir acesso do frontend (navegador)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# ================== UTIL ==================
+def n(txt):
+    return txt.strip().lower()
+
+# ================== CÂMBIO ==================
+def cambio(valor, de, para):
+    de, para = de.upper(), para.upper()
+    url = f"https://api.exchangerate.host/convert?from={de}&to={para}&amount={valor}"
+    try:
+        r = requests.get(url).json()
+    except requests.exceptions.RequestException:
+        return "Erro na conexão. Tente novamente."
+    if not r.get("success"):
+        return "Moeda não reconhecida."
+    return f"{valor} {de} = {r['result']:.2f} {para}"
+
+# ================== MELHOR PAÍS ==================
+def melhor_pais(cont):
+    dados = {
+        "europa": [("Suíça", "educação excelente, segurança alta e ótima qualidade de vida")],
+        "africa": [("Maurícia", "estabilidade, segurança e bom custo de vida")],
+        "asia": [("Japão", "educação forte, segurança e infraestrutura")],
+        "america": [("Canadá", "qualidade de vida, saúde e educação")],
+        "oceania": [("Austrália", "equilíbrio entre trabalho, segurança e bem-estar")]
+    }
+    cont = cont.lower()
+    if cont not in dados:
+        return "Continente não reconhecido. Tente: europa, africa, asia, america, oceania"
+    pais, motivo = random.choice(dados[cont])
+    return f"O melhor país para viver na {cont.capitalize()} é {pais}, porque tem {motivo}."
+
+# ================== QUIZ ==================
+perguntas = [
+    ("Qual país usa o Yen?", "japão"),
+    ("Qual moeda é usada na União Europeia?", "euro"),
+    ("Qual país tem a moeda Dólar Canadense?", "canadá"),
+    ("Qual país africano usa o Rand?", "africa do sul"),
+    ("Qual país usa o Franco Suíço?", "suíça")
+]
+
+def quiz():
+    q, r = random.choice(perguntas)
+    return q, r
+
+# ================== DADOS REAIS DE PAÍSES ==================
+def dados_pais(nome):
+    nome_query = nome.strip()
+    url = f"https://restcountries.com/v3.1/name/{nome_query}?fields=name,capital,population,currencies,languages"
+    try:
+        r = requests.get(url).json()
+    except requests.exceptions.RequestException:
+        return "Erro na requisição. Tente novamente."
+    if isinstance(r, dict) and r.get("status") == 404:
+        return "País não encontrado."
+    info = r[0]
+    nome_comum = info["name"]["common"]
+    capital = info.get("capital", ["Desconhecida"])[0]
+    pop = info.get("population", "Desconhecida")
+    moedas = info.get("currencies", {})
+    moedas_str = ", ".join([f"{moeda} ({dados['name']})" for moeda, dados in moedas.items()]) if moedas else "Não disponível"
+    idiomas = info.get("languages", {})
+    idiomas_str = ", ".join(idiomas.values()) if idiomas else "Não disponível"
+    return f"🔹 {nome_comum}\nCapital: {capital}\nPopulação: {pop:,}\nMoeda(s): {moedas_str}\nIdioma(s): {idiomas_str}"
+
+# ================== MODELO ==================
+class Pergunta(BaseModel):
+    pergunta: str
+
+# ================== ROTA PRINCIPAL ==================
+@app.post("/perguntar")
+def responder(pergunta: Pergunta):
+    texto = n(pergunta.pergunta)
+    
+    # Câmbio
+    if "cambio" in texto or "converter" in texto:
+        try:
+            parts = texto.split()
+            for i, w in enumerate(parts):
+                if w.replace(".", "").isdigit():
+                    valor = parts[i]
+                    de = parts[i+1]
+                    para = parts[i+2]
+                    return {"resposta": cambio(valor, de, para)}
+        except:
+            return {"resposta": "Formato inválido. Ex: 'converter 200 usd eur'"}
+    
+    # Melhor país
+    elif "melhor pais" in texto or "melhor país" in texto:
+        for cont in ["europa","africa","asia","america","oceania"]:
+            if cont in texto:
+                return {"resposta": melhor_pais(cont)}
+        return {"resposta": "Qual continente? europa, africa, asia, america ou oceania"}
+    
+    # Quiz
+    elif "quiz" in texto:
+        q, r = quiz()
+        return {"resposta": f"QUIZ: {q} (resposta: {r})"}
+    
+    # Dados de país
+    elif "país" in texto or "pais" in texto:
+        palavras = texto.split()
+        for i, p in enumerate(palavras):
+            if p in ["país","pais"]:
+                if i+1 < len(palavras):
+                    nome = palavras[i+1]
+                    return {"resposta": dados_pais(nome)}
+        return {"resposta": "Digite o nome do país após 'país'."}
+    
+    # Pergunta geral
+    else:
+        return {"resposta": "Sou a Naty! Posso ajudar com câmbio, quiz, melhor país ou dados de qualquer país."}
+
